@@ -7,7 +7,7 @@ import {
   CheckCircle, XCircle, Info
 } from 'lucide-react';
 
-const API_BASE = 'http://localhost:5000/api'; 
+const API_BASE = 'https://backend-hethongtuoivuon.onrender.com/api'; 
 
 function App() {
   const [systemState, setSystemState] = useState({ pumpState: false, isRaining: false });
