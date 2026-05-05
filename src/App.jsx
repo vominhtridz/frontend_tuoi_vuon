@@ -14,13 +14,15 @@ function App() {
   const [history, setHistory] = useState([]);
   const [schedules, setSchedules] = useState([]);
   
-  // Đã bỏ newDate, chỉ giữ lại Giờ và Phút
   const [newTime, setNewTime] = useState('');
   const [newDuration, setNewDuration] = useState('');
   
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: '', type: '' });
   const notifTimeout = useRef(null);
+
+  // Thêm state để theo dõi thời gian thực liên tục (giống bộ đếm millis() trên ESP32)
+  const [currentTime, setCurrentTime] = useState(new Date());
 
   const showNotification = (message, type = 'success') => {
     setNotification({ show: true, message, type });
@@ -48,8 +50,12 @@ function App() {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 5000); 
-    return () => clearInterval(interval);
+    const dataInterval = setInterval(fetchData, 5000); // Cập nhật dữ liệu 5s/lần
+    const timeInterval = setInterval(() => setCurrentTime(new Date()), 5000); // Cập nhật đồng hồ nội bộ 5s/lần
+    return () => {
+      clearInterval(dataInterval);
+      clearInterval(timeInterval);
+    };
   }, []);
 
   const handleActionWithLoading = async (actionFn, successMessage, successType = 'success') => {
@@ -113,12 +119,26 @@ function App() {
     }
   };
 
-  const actualPumpRunning = systemState.pumpState && !systemState.isRaining;
+  // --- LOGIC ĐỒNG BỘ 100% VỚI ESP32 ---
+  // 1. Kiểm tra xem hiện tại có đang nằm trong khung giờ của lịch nào không?
+  const isScheduleActive = schedules.some(sched => {
+    if (!sched.time) return false;
+    const [h, m] = sched.time.split(':').map(Number);
+    const startMinutes = h * 60 + m;
+    const endMinutes = startMinutes + sched.durationMinutes;
+    const currentMinutes = currentTime.getHours() * 60 + currentTime.getMinutes();
+    
+    return currentMinutes >= startMinutes && currentMinutes < endMinutes;
+  });
+
+  // 2. Trạng thái thực tế: Bơm sẽ chạy nếu (Công tắc bật HOẶC Đến giờ lịch) VÀ (Trời không mưa)
+  const isPumpDemanded = systemState.pumpState || isScheduleActive;
+  const actualPumpRunning = isPumpDemanded && !systemState.isRaining;
 
   return (
     <div className="min-h-screen bg-slate-200 p-4 md:p-8 font-sans text-slate-900 selection:bg-blue-300 relative overflow-x-hidden">
       
-      {/* --- THÔNG BÁO POPUP (Vừa vặn màn hình điện thoại) --- */}
+      {/* --- THÔNG BÁO POPUP --- */}
       <div className={`fixed top-8 left-1/2 -translate-x-1/2 w-[90%] max-w-md z-[100] transition-all duration-500 transform ${notification.show ? 'translate-y-0 opacity-100 scale-100' : '-translate-y-32 opacity-0 scale-90 pointer-events-none'}`}>
         <div className={`flex items-center justify-center gap-4 px-6 py-6 rounded-3xl border-4 shadow-2xl ${
           notification.type === 'success' ? 'bg-green-500 border-green-700 text-white' :
@@ -146,7 +166,6 @@ function App() {
         </div>
       )}
 
-      {/* Khoảng cách các khối (space-y-8) ~ 32px */}
       <div className="max-w-3xl mx-auto space-y-8 pt-4 pb-10">
         
         {/* --- HEADER --- */}
@@ -178,13 +197,13 @@ function App() {
         </div>
 
         {/* --- CẢNH BÁO --- */}
-        {systemState.pumpState && systemState.isRaining && (
+        {isPumpDemanded && systemState.isRaining && (
           <div className="bg-yellow-500 border-4 border-yellow-700 text-slate-900 p-6 rounded-[2rem] shadow-lg flex flex-col items-center text-center gap-4">
             <AlertTriangle className="w-16 h-16 text-red-600 animate-pulse" />
             <div>
               <h3 className="text-2xl font-black uppercase mb-2">Cảnh báo: Tự ngắt!</h3>
               <p className="text-lg font-bold text-slate-800">
-                Công tắc đang BẬT, nhưng bơm đã ngắt điện an toàn do đang có mưa.
+                Hệ thống đang có lệnh BẬT, nhưng bơm đã được ngắt điện an toàn vì trời đang mưa.
               </p>
             </div>
           </div>
@@ -201,7 +220,6 @@ function App() {
             <button 
               onClick={togglePump}
               disabled={isLoading}
-              // Kích thước nút: w-64 h-64 (256px) - Rất to trên đt nhưng không bị tràn
               className={`w-64 h-64 md:w-72 md:h-72 rounded-full flex flex-col items-center justify-center transition-all duration-300 active:scale-95 border-[16px] shadow-xl ${
                 actualPumpRunning 
                   ? 'bg-emerald-500 border-emerald-200 text-white shadow-emerald-500/50' 
@@ -209,8 +227,12 @@ function App() {
               }`}
             >
               <Power size={80} strokeWidth={actualPumpRunning ? 4 : 3} className={actualPumpRunning ? "animate-pulse" : ""} />
-              <span className="mt-4 text-3xl font-black tracking-widest">
-                {actualPumpRunning ? 'ĐANG BẬT' : 'ĐANG TẮT'}
+              
+              {/* Hiển thị dòng chữ thông minh tùy thuộc vào nguồn ra lệnh */}
+              <span className="mt-4 text-2xl font-black tracking-widest text-center px-4 leading-tight">
+                {actualPumpRunning 
+                  ? (systemState.pumpState ? 'ĐANG BẬT' : 'CHẠY THEO LỊCH') 
+                  : 'ĐANG TẮT'}
               </span>
             </button>
           </div>
@@ -290,13 +312,11 @@ function App() {
 
         {/* --- CARD LỊCH SỬ --- */}
         <div className="bg-white rounded-[2.5rem] shadow-xl border-[6px] border-slate-300 p-8">
-          
           <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4 border-b-4 border-slate-200 pb-6">
             <h2 className="text-2xl font-black text-slate-800 flex items-center uppercase">
               <Activity className="mr-3 text-slate-700 w-8 h-8" strokeWidth={3}/> 
               Nhật Ký
             </h2>
-            
             <button 
               onClick={clearAllHistory}
               disabled={isLoading || history.length === 0}
