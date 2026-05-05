@@ -4,7 +4,7 @@ import axios from 'axios';
 import { 
   CloudRain, Sun, Power, Clock, AlertTriangle, 
   MapPin, Droplets, Activity, Trash2, Plus, CalendarPlus, Loader2,
-  CheckCircle, XCircle, Info
+  CheckCircle, XCircle, Info, Wifi, WifiOff, Terminal
 } from 'lucide-react';
 
 const API_BASE = 'https://backend-hethongtuoivuon.onrender.com/api'; 
@@ -21,8 +21,9 @@ function App() {
   const [notification, setNotification] = useState({ show: false, message: '', type: '' });
   const notifTimeout = useRef(null);
 
-  // Thêm state để theo dõi thời gian thực liên tục (giống bộ đếm millis() trên ESP32)
+  // Theo dõi thời gian thực và trạng thái kết nối
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [isConnected, setIsConnected] = useState(true);
 
   const showNotification = (message, type = 'success') => {
     setNotification({ show: true, message, type });
@@ -42,16 +43,17 @@ function App() {
       setSystemState(stateRes.data);
       setHistory(histRes.data);
       setSchedules(schedRes.data);
+      setIsConnected(true);
     } catch (error) {
       console.error("Lỗi kết nối Server", error);
-      showNotification("MẤT KẾT NỐI", "error");
+      setIsConnected(false); // Báo mất kết nối
     }
   };
 
   useEffect(() => {
     fetchData();
-    const dataInterval = setInterval(fetchData, 5000); // Cập nhật dữ liệu 5s/lần
-    const timeInterval = setInterval(() => setCurrentTime(new Date()), 5000); // Cập nhật đồng hồ nội bộ 5s/lần
+    const dataInterval = setInterval(fetchData, 5000); 
+    const timeInterval = setInterval(() => setCurrentTime(new Date()), 1000); // Cập nhật đồng hồ mỗi giây
     return () => {
       clearInterval(dataInterval);
       clearInterval(timeInterval);
@@ -119,8 +121,6 @@ function App() {
     }
   };
 
-  // --- LOGIC ĐỒNG BỘ 100% VỚI ESP32 ---
-  // 1. Kiểm tra xem hiện tại có đang nằm trong khung giờ của lịch nào không?
   const isScheduleActive = schedules.some(sched => {
     if (!sched.time) return false;
     const [h, m] = sched.time.split(':').map(Number);
@@ -131,9 +131,23 @@ function App() {
     return currentMinutes >= startMinutes && currentMinutes < endMinutes;
   });
 
-  // 2. Trạng thái thực tế: Bơm sẽ chạy nếu (Công tắc bật HOẶC Đến giờ lịch) VÀ (Trời không mưa)
   const isPumpDemanded = systemState.pumpState || isScheduleActive;
   const actualPumpRunning = isPumpDemanded && !systemState.isRaining;
+
+  // Hàm phân loại màu sắc và Icon cho từng dòng Log
+  const getLogStyle = (actionText) => {
+    const text = actionText.toUpperCase();
+    if (text.includes("LỖI") || text.includes("MƯA") || text.includes("NGẮT")) {
+      return { color: "text-red-700", bg: "bg-red-50", border: "border-red-200", icon: <XCircle className="w-8 h-8 text-red-600 min-w-[32px]"/> };
+    }
+    if (text.includes("CẢNH BÁO") || text.includes("OFFLINE")) {
+      return { color: "text-orange-700", bg: "bg-orange-50", border: "border-orange-200", icon: <AlertTriangle className="w-8 h-8 text-orange-500 min-w-[32px]"/> };
+    }
+    if (text.includes("HỆ THỐNG") || text.includes("RESET")) {
+      return { color: "text-blue-700", bg: "bg-blue-50", border: "border-blue-200", icon: <Terminal className="w-8 h-8 text-blue-500 min-w-[32px]"/> };
+    }
+    return { color: "text-emerald-800", bg: "bg-white", border: "border-slate-200", icon: <CheckCircle className="w-8 h-8 text-emerald-500 min-w-[32px]"/> };
+  };
 
   return (
     <div className="min-h-screen bg-slate-200 p-4 md:p-8 font-sans text-slate-900 selection:bg-blue-300 relative overflow-x-hidden">
@@ -168,6 +182,23 @@ function App() {
 
       <div className="max-w-3xl mx-auto space-y-8 pt-4 pb-10">
         
+        {/* --- THANH TRẠNG THÁI HỆ THỐNG (MỚI) --- */}
+        <div className="flex justify-between items-center bg-slate-800 text-white px-6 py-4 rounded-3xl shadow-lg border-4 border-slate-700">
+          <div className="flex items-center gap-3">
+            <Clock className="w-6 h-6 text-blue-400" />
+            <span className="text-xl font-bold tracking-widest">
+              {currentTime.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            </span>
+          </div>
+          <div className={`flex items-center gap-2 px-4 py-1 rounded-full font-bold text-sm uppercase tracking-wide ${isConnected ? 'bg-emerald-900/50 text-emerald-400' : 'bg-red-900/50 text-red-400'}`}>
+            {isConnected ? (
+              <><Wifi className="w-5 h-5 animate-pulse" /> Đã kết nối</>
+            ) : (
+              <><WifiOff className="w-5 h-5" /> Mất mạng</>
+            )}
+          </div>
+        </div>
+
         {/* --- HEADER --- */}
         <div className="bg-slate-900 rounded-[2.5rem] shadow-xl p-8 md:p-10 flex flex-col items-center gap-6 border-[6px] border-slate-800">
           <div className="text-white text-center">
@@ -219,16 +250,14 @@ function App() {
           <div className="flex justify-center w-full my-6">
             <button 
               onClick={togglePump}
-              disabled={isLoading}
+              disabled={isLoading || !isConnected}
               className={`w-64 h-64 md:w-72 md:h-72 rounded-full flex flex-col items-center justify-center transition-all duration-300 active:scale-95 border-[16px] shadow-xl ${
                 actualPumpRunning 
                   ? 'bg-emerald-500 border-emerald-200 text-white shadow-emerald-500/50' 
                   : 'bg-red-500 border-red-200 text-white shadow-red-500/50' 
-              }`}
+              } ${!isConnected && 'opacity-60 grayscale'}`}
             >
               <Power size={80} strokeWidth={actualPumpRunning ? 4 : 3} className={actualPumpRunning ? "animate-pulse" : ""} />
-              
-              {/* Hiển thị dòng chữ thông minh tùy thuộc vào nguồn ra lệnh */}
               <span className="mt-4 text-2xl font-black tracking-widest text-center px-4 leading-tight">
                 {actualPumpRunning 
                   ? (systemState.pumpState ? 'ĐANG BẬT' : 'CHẠY THEO LỊCH') 
@@ -246,11 +275,11 @@ function App() {
         <div className="bg-white rounded-[2.5rem] shadow-xl border-[6px] border-slate-300 p-8">
           <h2 className="text-2xl font-black text-slate-800 mb-8 flex items-center justify-center pb-4 border-b-4 border-slate-200 uppercase">
             <CalendarPlus className="mr-3 text-blue-600 w-8 h-8" strokeWidth={3}/> 
-            Đặt Lịch Tưới
+            Lặp lại Hằng ngày
           </h2>
           
           <form onSubmit={addSchedule} className="bg-slate-100 p-6 rounded-3xl border-4 border-slate-200 mb-8">
-            <div className="flex flex-row md:flex-col gap-4 mb-6">
+            <div className="flex flex-row gap-4 mb-6">
               <div className="flex-1">
                 <label className="block text-lg font-black text-slate-700 uppercase mb-2">Giờ bật</label>
                 <input 
@@ -277,8 +306,8 @@ function App() {
             
             <button 
               type="submit" 
-              disabled={isLoading}
-              className="w-full bg-blue-600 text-white py-4 rounded-2xl font-black text-2xl hover:bg-blue-700 shadow-lg flex items-center justify-center uppercase tracking-widest border-b-[8px] border-blue-800 active:border-b-0 active:translate-y-2"
+              disabled={isLoading || !isConnected}
+              className="w-full bg-blue-600 text-white py-4 rounded-2xl font-black text-2xl hover:bg-blue-700 shadow-lg flex items-center justify-center uppercase tracking-widest border-b-[8px] border-blue-800 active:border-b-0 active:translate-y-2 disabled:opacity-60"
             >
               <Plus className="mr-2 w-8 h-8" strokeWidth={4}/> LƯU LỊCH
             </button>
@@ -310,12 +339,12 @@ function App() {
           </div>
         </div>
 
-        {/* --- CARD LỊCH SỬ --- */}
+        {/* --- CARD LỊCH SỬ THÔNG MINH --- */}
         <div className="bg-white rounded-[2.5rem] shadow-xl border-[6px] border-slate-300 p-8">
           <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4 border-b-4 border-slate-200 pb-6">
             <h2 className="text-2xl font-black text-slate-800 flex items-center uppercase">
               <Activity className="mr-3 text-slate-700 w-8 h-8" strokeWidth={3}/> 
-              Nhật Ký
+              Nhật Ký Hệ Thống
             </h2>
             <button 
               onClick={clearAllHistory}
@@ -327,25 +356,31 @@ function App() {
             </button>
           </div>
           
-          <div className="max-h-[400px] overflow-y-auto border-4 border-slate-200 rounded-2xl bg-slate-50">
+          <div className="max-h-[500px] overflow-y-auto border-4 border-slate-200 rounded-2xl bg-slate-100">
             <table className="w-full text-left border-collapse">
               <tbody className="text-lg font-bold">
                 {history.length === 0 && (
-                  <tr><td className="p-8 text-center text-slate-400">Chưa có hoạt động nào</td></tr>
+                  <tr><td className="p-8 text-center text-slate-400 bg-white">Chưa có hoạt động nào</td></tr>
                 )}
                 {history.map((h, i) => {
                   const logDate = new Date(h.timestamp);
                   const timeString = logDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
                   const dateString = logDate.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+                  
+                  // Lấy màu sắc và icon phân loại theo nội dung lỗi / hệ thống / bình thường
+                  const style = getLogStyle(h.action);
 
                   return (
-                    <tr key={i} className="border-b-4 border-slate-200 last:border-0 bg-white even:bg-slate-100">
-                      <td className="p-4 border-r-4 border-slate-200 text-center align-middle w-[100px]">
-                        <div className="text-xl font-black text-slate-700">{timeString}</div>
-                        <div className="text-sm text-slate-500 mt-1 bg-slate-200 inline-block px-2 py-1 rounded-md">{dateString}</div>
+                    <tr key={i} className={`border-b-4 last:border-0 ${style.border} ${style.bg} transition-colors`}>
+                      <td className="p-4 border-r-4 border-slate-200 text-center align-middle w-[100px] bg-white/50">
+                        <div className="text-xl font-black text-slate-800">{timeString}</div>
+                        <div className="text-sm text-slate-500 mt-1 font-semibold">{dateString}</div>
                       </td>
-                      <td className="p-4 text-slate-800 align-middle">
-                        {h.action}
+                      <td className={`p-4 align-middle ${style.color}`}>
+                        <div className="flex items-center gap-3">
+                          {style.icon}
+                          <span className="leading-snug">{h.action}</span>
+                        </div>
                       </td>
                     </tr>
                   )
