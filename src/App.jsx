@@ -228,7 +228,7 @@ function App() {
           </h2>
           
           <form onSubmit={addSchedule} className="bg-slate-100 p-6 rounded-3xl border-4 border-slate-200 mb-8">
-            <div className="flex flex-row gap-4 mb-6">
+            <div className="flex flex-row md:flex-col gap-4 mb-6">
               <div className="flex-1">
                 <label className="block text-lg font-black text-slate-700 uppercase mb-2">Giờ bật</label>
                 <input 
